@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lumber Cull Tracker</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .btn-active { border-color: #2563eb; background-color: #eff6ff; color: #1e40af; border-width: 2px; }
+        .spinner { border: 2px solid rgba(0,0,0,0.1); border-left-color: #fff; border-radius: 50%; width: 16px; height: 16px; animation: spin 1s linear infinite; display: inline-block; vertical-align: middle; margin-right: 8px; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="bg-gray-100 p-4 md:p-8 min-h-screen font-sans">
+
+    <div class="max-w-2xl mx-auto bg-white rounded-xl shadow-lg overflow-hidden border border-gray-200">
+        <div class="bg-slate-800 p-6 text-white">
+            <div class="flex justify-between items-center">
+                <div>
+                    <h1 class="text-2xl font-bold tracking-tight">Lumber Cull Tracker</h1>
+                    <p class="text-slate-400 text-sm">Daily Production Log</p>
+                </div>
+                <div class="text-right">
+                    <span id="currentDate" class="bg-slate-700 px-3 py-1 rounded-full text-sm font-mono"></span>
+                </div>
+            </div>
+        </div>
+
+        <div class="p-6 space-y-8">
+            <section>
+                <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">1. Lumber Grade</label>
+                <div class="grid grid-cols-2 gap-3">
+                    <button onclick="setGrade('1650')" id="grade-1650" class="p-3 border rounded-lg text-sm font-medium hover:border-blue-400 transition-all text-left">
+                        <span class="block text-lg font-bold">1650</span>
+                        <span class="text-xs text-gray-500 italic">2×4 Only</span>
+                    </button>
+                    <button onclick="setGrade('2400')" id="grade-2400" class="p-3 border rounded-lg text-sm font-medium hover:border-blue-400 transition-all text-left">
+                        <span class="block text-lg font-bold">2400</span>
+                        <span class="text-xs text-gray-500 italic">2×4 through 2×12</span>
+                    </button>
+                </div>
+            </section>
+
+            <section id="widthSection" class="opacity-30 pointer-events-none transition-opacity">
+                <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">2. Board Width</label>
+                <div id="widthGrid" class="grid grid-cols-3 sm:grid-cols-5 gap-2"></div>
+            </section>
+
+            <section id="lengthSection" class="opacity-30 pointer-events-none transition-opacity">
+                <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">3. Board Length</label>
+                <div id="lengthGrid" class="grid grid-cols-4 sm:grid-cols-7 gap-2"></div>
+            </section>
+
+            <section id="submitSection" class="opacity-30 pointer-events-none transition-opacity pt-4 border-t">
+                <div class="flex flex-col sm:flex-row items-center gap-4">
+                    <div class="flex items-center border-2 border-gray-200 rounded-lg overflow-hidden">
+                        <button onclick="adjustCount(-1)" class="px-4 py-2 bg-gray-50 hover:bg-gray-100 text-xl font-bold border-r">-</button>
+                        <input type="number" id="cullCount" value="0" min="0" class="w-16 text-center text-xl font-bold focus:outline-none">
+                        <button onclick="adjustCount(1)" class="px-4 py-2 bg-gray-50 hover:bg-gray-100 text-xl font-bold border-l">+</button>
+                    </div>
+                    <button id="submitBtn" onclick="submitEntry()" class="flex-1 w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-lg transition-colors shadow-md flex justify-center items-center">
+                        Add to Sheet Log
+                    </button>
+                </div>
+            </section>
+        </div>
+
+        <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 px-6 py-3 rounded-full shadow-2xl text-white font-medium transition-all z-50"></div>
+    </div>
+
+    <script>
+        const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyl2JwnwvuLxlq2Bg0Q1yP-Wuo5X0VOaKpgQQG3R3uEgJ2MhMIkL5xVB32lPqowHPHw/exec';
+        
+        let selection = { grade: null, width: null, length: null, count: 0 };
+        const today = new Date().toLocaleDateString();
+        document.getElementById('currentDate').innerText = today;
+
+        const config = {
+            '1650': {
+                widths: ['2x4'],
+                lengths: [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20]
+            },
+            '2400': {
+                widths: ['2x4', '2x6', '2x8', '2x10', '2x12'],
+                lengths: {
+                    '2x4': [10, 12, 14, 16, 18, 20],
+                    '2x6': [10, 12, 14, 16, 18, 20],
+                    '2x8': [10, 12, 14, 16, 18, 20],
+                    '2x10': [16, 20],
+                    '2x12': [16, 20]
+                }
+            }
+        };
+
+        function setGrade(g) {
+            selection = { grade: g, width: null, length: null, count: 0 };
+            document.querySelectorAll('[id^="grade-"]').forEach(el => el.classList.remove('btn-active'));
+            document.getElementById(`grade-${g}`).classList.add('btn-active');
+            
+            const wGrid = document.getElementById('widthGrid');
+            wGrid.innerHTML = '';
+            config[g].widths.forEach(w => {
+                wGrid.innerHTML += `<button onclick="setWidth('${w}')" id="w-${w}" class="p-2 border rounded text-sm font-bold hover:bg-gray-50 transition-all">${w}</button>`;
+            });
+
+            unlock('widthSection');
+            lock('lengthSection');
+            lock('submitSection');
+        }
+
+        function setWidth(w) {
+            selection.width = w;
+            selection.length = null;
+            document.querySelectorAll('#widthGrid button').forEach(el => el.classList.remove('btn-active'));
+            document.getElementById(`w-${w}`).classList.add('btn-active');
+
+            const lGrid = document.getElementById('lengthGrid');
+            lGrid.innerHTML = '';
+            const lengths = selection.grade === '1650' ? config['1650'].lengths : config['2400'].lengths[w];
+            
+            lengths.forEach(l => {
+                lGrid.innerHTML += `<button onclick="setLength(${l})" id="l-${l}" class="p-2 border rounded text-sm font-bold hover:bg-gray-50 transition-all">${l}'</button>`;
+            });
+
+            unlock('lengthSection');
+            lock('submitSection');
+        }
+
+        function setLength(l) {
+            selection.length = l;
+            document.querySelectorAll('#lengthGrid button').forEach(el => el.classList.remove('btn-active'));
+            document.getElementById(`l-${l}`).classList.add('btn-active');
+            unlock('submitSection');
+        }
+
+        function adjustCount(val) {
+            const input = document.getElementById('cullCount');
+            let newVal = parseInt(input.value) + val;
+            input.value = newVal < 0 ? 0 : newVal;
+            selection.count = input.value;
+        }
+
+        function calculateCutsTo(grade, width, length) {
+            if (grade === '1650') {
+                return length > 6 ? `${width} x ${length - 1}'` : 'Min Size';
+            } else {
+                return length > 10 ? `${width} x ${length - 2}'` : 'Min Size';
+            }
+        }
+
+        async function submitEntry() {
+            const count = parseInt(document.getElementById('cullCount').value);
+            if (count <= 0) return showToast("Please enter a count", "bg-red-500");
+
+            const btn = document.getElementById('submitBtn');
+            btn.disabled = true;
+            btn.innerHTML = `<span class="spinner"></span> Sending...`;
+
+            const payload = {
+                date: today,
+                grade: selection.grade,
+                width: selection.width,
+                length: selection.length + "'",
+                count: count,
+                cuts: calculateCutsTo(selection.grade, selection.width, selection.length)
+            };
+
+            try {
+                const response = await fetch(APPS_SCRIPT_URL, {
+                    method: 'POST',
+                    mode: 'no-cors', // Essential for Google Apps Script
+                    body: JSON.stringify(payload)
+                });
+                
+                showToast("Logged successfully to sheet!", "bg-green-600");
+                resetForm();
+            } catch (error) {
+                showToast("Error connecting to sheet", "bg-red-500");
+            } finally {
+                btn.disabled = false;
+                btn.innerText = "Add to Sheet Log";
+            }
+        }
+
+        function resetForm() {
+            document.getElementById('cullCount').value = 0;
+            setGrade(selection.grade); // Reset to current grade flow
+        }
+
+        function showToast(msg, color) {
+            const t = document.getElementById('toast');
+            t.innerText = msg;
+            t.className = `fixed bottom-5 left-1/2 -translate-x-1/2 px-6 py-3 rounded-full shadow-2xl text-white font-medium transition-all z-50 ${color}`;
+            t.classList.remove('hidden');
+            setTimeout(() => t.classList.add('hidden'), 3000);
+        }
+
+        function unlock(id) { 
+            const el = document.getElementById(id);
+            el.classList.remove('opacity-30', 'pointer-events-none');
+        }
+        function lock(id) { 
+            const el = document.getElementById(id);
+            el.classList.add('opacity-30', 'pointer-events-none');
+        }
+    </script>
+</body>
+</html>
